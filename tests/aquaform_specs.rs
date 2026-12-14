@@ -2,11 +2,12 @@
 //! CONSTANTS gated (`tests/fixtures/aquaform/`, from
 //! `crates/aquamodel/formal/`): `Deps` is a function whose body is a `CASE`,
 //! and every constant is bound while the whole model stays closed at load.
-//! migration checks clean end to end; the lane spec's invariants hold and
-//! its `PROPERTY EventuallyDone` reports the verdict its own TLA+ gives —
-//! the forever-stuttering behavior at the initial state, which a bare
-//! `Spec == Init /\ [][Next]_waves` admits (fixtures.README.md has the
-//! whole of it: adding `WF_waves(Next)` is the spec's call, not tla-mc's).
+//! Both check clean end to end: migration as the invariant-only spec it is
+//! (deadlock suppressed by its own cfg), and the lane spec under the upstream
+//! fairness fix the first real checker run demanded — the stuttering glyph
+//! spans both variables and `Spec` carries the WF conjunct (the pre-fix
+//! artifact and its stuttering counterexample are preserved in the
+//! fixtures' history; see fixtures.README.md).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -46,13 +47,13 @@ fn both_aquaform_specs_check_end_to_end() {
     assert_eq!(code, Some(0), "migration: {out}");
 
     // the scheduler's constants are exactly the cfg's expression values: the
-    // safety space is what they give, and both invariants hold. The verdict
-    // on EventuallyDone is the one the spec's own TLA+ gives, not a refusal
-    // and not a tla-mc artifact.
+    // safety space is what they give, and both invariants hold. Under the
+    // spec's own fairness (the upstream fix), the temporal property is also
+    // proven over every fair behavior — including through the expression
+    // grammar and the SPECIFICATION binding that carries it.
     let (code, out) = check(&dir, "lane_schedule_safety");
-    assert!(out.contains("Temporal property EventuallyDone is violated"), "{out}");
-    assert!(out.contains("State 2: Stuttering"), "the counterexample is the stutter at the initial state: {out}");
-    assert!(!out.contains("Invariant"), "no invariant is touched: {out}");
+    assert!(out.contains("No error has been found"), "{out}");
+    assert!(out.contains("liveness: all properties checked"), "{out}");
     assert!(out.contains("8 distinct states found"), "the constants give the space they give: {out}");
-    assert_eq!(code, Some(12), "{out}");
+    assert_eq!(code, Some(0), "{out}");
 }

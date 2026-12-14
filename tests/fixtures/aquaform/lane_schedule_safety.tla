@@ -67,6 +67,12 @@ DoneImpliesSafe ==
 
 EventuallyDone == <> Done
 
-Spec == Init /\ [][Next]_waves
+(* The scheduler is live (WF): whenever a ready lane exists, a step eventually happens. The
+   stuttering equivalence spans BOTH variables — a partial `_waves` glyph would hide the
+   assignment of a lane at its already-recorded wave 0, making scheduler work read as
+   stuttering and the forever-stuttering behavior legal (EventualDone unprovable). TLC's
+   INIT/NEXT cfg mode cannot carry a temporal conjunct, so the cfg binds the spec below
+   through `SPECIFICATION Spec`. *)
+Spec == Init /\ [][Next]_<<waves, assigned>> /\ WF_<<waves, assigned>>(Next)
 
 =============================================================================
