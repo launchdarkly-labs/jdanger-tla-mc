@@ -345,12 +345,31 @@ impl Compiler {
                 c.defs.insert(n, d);
             }
         }
+        let mut expr_consts = Vec::new();
         for (name, v) in &cfg.constants {
-            let val = c.cfg_value(v)?;
-            c.consts.insert(name.clone(), val);
+            if Self::carries_expr(v) {
+                // A value that names an expression anywhere is one synthetic
+                // zero-arity definition of the constant, compiled when first
+                // called: every constant it names is a value already,
+                // whatever the order of the bindings (TLC closes the whole
+                // model before it evaluates constants).
+                let body = c.cfg_expr(v)?;
+                let body = c.model_values(cfg, &body);
+                // a constant is a value of the search, not of a state: what
+                // it is bound to reads no variable, as TLC's one-shot
+                // evaluation of constants cannot either
+                if c.reaches_state(&body, &mut std::collections::HashSet::new()) {
+                    return Err(format!("constant {name} is bound to an expression that reads a variable"));
+                }
+                c.defs.insert(name.clone(), Rc::new(Def { name: name.clone(), params: vec![], op_arity: vec![], body }));
+                expr_consts.push(name.clone());
+            } else {
+                let val = c.cfg_value(v)?;
+                c.consts.insert(name.clone(), val);
+            }
         }
         for d in &declared {
-            if !c.consts.contains_key(d) && !c.subst.contains_key(d) {
+            if !c.consts.contains_key(d) && !c.subst.contains_key(d) && !expr_consts.contains(d) {
                 return Err(format!("constant {d} has no value in the cfg"));
             }
         }
@@ -390,7 +409,92 @@ impl Compiler {
             CfgVal::Model(m) => Value::Model(self.intern(m)),
             CfgVal::Set(xs) => Value::set(xs.iter().map(|x| self.cfg_value(x)).collect::<R<_>>()?)?,
             CfgVal::Tuple(xs) => Value::Seq(xs.iter().map(|x| self.cfg_value(x)).collect::<R<Vec<_>>>()?.into()),
+            // a value that names an expression never reaches here: it is
+            // one synthetic definition of the constant (see `new`)
+            CfgVal::Expr(_) => unreachable!(),
         })
+    }
+
+    /// Does the value name a full TLA+ expression anywhere in it?
+    fn carries_expr(v: &CfgVal) -> bool {
+        match v {
+            CfgVal::Expr(_) => true,
+            CfgVal::Set(xs) | CfgVal::Tuple(xs) => xs.iter().any(Self::carries_expr),
+            _ => false,
+        }
+    }
+
+    /// A cfg value as the TLA+ expression whose evaluation is its value: a
+    /// set is one of its elements, a tuple one of its elements, and a
+    /// model value stands for the name it carries (`{a1, a2}`), read
+    /// through `$mv$Name` (see `model_values`).
+    fn cfg_expr(&mut self, v: &CfgVal) -> R<Ast> {
+        Ok(match v {
+            CfgVal::Int(n) => Ast::Num(*n),
+            CfgVal::Str(s) => Ast::Str(s.clone()),
+            CfgVal::Bool(b) => Ast::Bool(*b),
+            CfgVal::Model(m) => {
+                // the value a model value IS: the name it carries, as any
+                // other cfg model value is
+                let n = format!("$mv${m}");
+                if !self.consts.contains_key(&n) {
+                    let v = Value::Model(self.intern(m));
+                    self.consts.insert(n.clone(), v);
+                }
+                Ast::Ident(n)
+            }
+            CfgVal::Set(xs) => Ast::SetEnum(xs.iter().map(|x| self.cfg_expr(x)).collect::<R<Vec<_>>>()?),
+            CfgVal::Tuple(xs) => Ast::Tuple(xs.iter().map(|x| self.cfg_expr(x)).collect::<R<Vec<_>>>()?),
+            CfgVal::Expr(x) => x.clone(),
+        })
+    }
+
+    /// A cfg value's free model values. A free identifier that names
+    /// nothing of the spec — a definition, a variable, a substitute, a
+    /// constant of the cfg or a built-in — is read as a model value, as a
+    /// cfg set makes a model value of any name in it: the expression reads
+    /// `$mv$Name` (a name a spec cannot write, so no rewriting eats one
+    /// the spec uses), and the value of `$mv$Name` is the model value
+    /// `Name`. A name that is bound somewhere in the value (`\A l \in ...`,
+    /// a function's bound) is left whether or not it names a value.
+    fn model_values(&mut self, cfg: &Cfg, a: &Ast) -> Ast {
+        fn names(a: &Ast, out: &mut Vec<String>) {
+            if let Ast::Ident(n) | Ast::Apply(n, _) = a {
+                out.push(n.clone());
+            }
+            children(a).into_iter().for_each(|x| names(x, out));
+        }
+        let mut uses = Vec::new();
+        names(a, &mut uses);
+        let mut m: HashMap<String, Ast> = HashMap::new();
+        let mut seen: Vec<String> = Vec::new();
+        for n in uses {
+            // `$` opens no name a spec writes, and the parser's own names
+            // (the unbounded CHOOSE's set among them) are none of the model
+            // values the spec makes
+            if n.starts_with('$') || seen.contains(&n) {
+                continue;
+            }
+            seen.push(n.clone());
+            if binds(a, &n) || self.named(cfg, &n) {
+                continue;
+            }
+            m.insert(n.clone(), Ast::Ident(format!("$mv${n}")));
+            let mv = format!("$mv${n}");
+            let val = Value::Model(self.intern(&n));
+            self.consts.insert(mv, val);
+        }
+        replace(a, &m)
+    }
+
+    /// Does a cfg value's name `n` mean something the module and the cfg
+    /// can give a value to, so it is not read as a model value?
+    fn named(&self, cfg: &Cfg, n: &str) -> bool {
+        cfg.constants.iter().any(|(x, _)| x == n)
+            || self.subst.contains_key(n)
+            || self.defs.contains_key(n)
+            || self.vars.contains_key(n)
+            || is_builtin_value(n).is_some()
     }
 
     fn slot(&mut self) -> u32 {

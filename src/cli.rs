@@ -164,6 +164,20 @@ pub fn load_spec(spec_path: &Path, cfg_path: &Path) -> Result<Loaded, String> {
         match v {
             parser::CfgVal::Str(s) | parser::CfgVal::Model(s) => order.push(s.clone()),
             parser::CfgVal::Set(xs) | parser::CfgVal::Tuple(xs) => xs.iter().for_each(|x| cfg_names(x, order)),
+            // an expression's names are read as tokens, as the value tokens
+            // are: each identifier (its applications' name too) and its
+            // strings, in the order the expression reads them
+            parser::CfgVal::Expr(a) => {
+                fn names(a: &ast::Ast, order: &mut Vec<String>) {
+                    if let ast::Ast::Ident(s) | ast::Ast::Apply(s, _) = a {
+                        order.push(s.clone());
+                    } else if let ast::Ast::Str(s) = a {
+                        order.push(s.clone());
+                    }
+                    crate::compile::children(a).into_iter().for_each(|x| names(x, order));
+                }
+                names(a, order)
+            }
             _ => {}
         }
     }

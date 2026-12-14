@@ -1049,6 +1049,11 @@ impl Parser {
 
 // ---- the .cfg file ---------------------------------------------------------
 
+/// A `CONSTANTS` binding's value. TLC takes a primitive kernel (`1`,
+/// `"s"`, `TRUE`, a model value) or a set or tuple of those; and, like
+/// TLC, tla-mc also takes the TLA+ expression the primitive kernels are
+/// made of (`[l \in Lanes |-> CASE ...]`), as `Expr`, and evaluates it
+/// with the rest of the model (see `compile::Compiler::new`).
 #[derive(Debug, Clone)]
 pub enum CfgVal {
     Int(i64),
@@ -1057,6 +1062,7 @@ pub enum CfgVal {
     Model(String),
     Set(Vec<CfgVal>),
     Tuple(Vec<CfgVal>),
+    Expr(Ast),
 }
 
 #[derive(Default, Debug)]
@@ -1177,6 +1183,13 @@ fn cfg_val(p: &mut Parser) -> R<CfgVal> {
         }
         Tok::Ident(s) => {
             p.bump();
+            // a TLA+ keyword (`CHOOSE`, `IF`, ...) or an application
+            // `F(args)` is expression-shaped, never a model value: back to
+            // the name, and let the expression parser take it
+            if p.is_op("(") || KEYWORDS.contains(&s.as_str()) {
+                p.pos -= 1;
+                return Ok(CfgVal::Expr(expr_val(p)?));
+            }
             Ok(match s.as_str() {
                 "TRUE" => CfgVal::Bool(true),
                 "FALSE" => CfgVal::Bool(false),
@@ -1196,6 +1209,24 @@ fn cfg_val(p: &mut Parser) -> R<CfgVal> {
             p.bump();
             Ok(if o == "{" { CfgVal::Set(v) } else { CfgVal::Tuple(v) })
         }
-        _ => p.err("bad cfg value"),
+        // any other shape is the TLA+ expression it is (`[l \in Lanes
+        // |-> ...]`): TLC accepts any expression in a CONSTANTS binding.
+        // A value that is no expression at all reports the same as before,
+        // at the token the binding starts on.
+        _ => Ok(CfgVal::Expr(expr_val(p)?)),
+    }
+}
+
+/// Parses the value as a TLA+ expression. A value that is no expression at
+/// all rewinds and reports the one the binding starts on.
+fn expr_val(p: &mut Parser) -> R<Ast> {
+    let (pos, floors) = (p.pos, p.floors.clone());
+    match p.expr(0) {
+        Ok(e) => Ok(e),
+        Err(_) => {
+            p.pos = pos;
+            p.floors = floors;
+            p.err("bad cfg value")
+        }
     }
 }

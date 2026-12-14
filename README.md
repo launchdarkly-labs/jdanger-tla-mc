@@ -278,12 +278,41 @@ Earlier releases are in [`CHANGELOG.md`](CHANGELOG.md).
   `ACTION_CONSTRAINT`, simulation mode, and Java-overridden modules such as
   `Graphs`. A cfg that needs any of these is refused, not partially checked.
 
+#### cfg CONSTANTS accept full TLA+ expressions (v0.4.4)
+
+A `CONSTANTS` binding takes any TLA+ expression TLC would take, so a spec's
+constants bind without rewriting the spec:
+
+```
+CONSTANTS
+  Lanes = {1, 2, 3, 4}
+  Deps = [l \in {1, 2, 3, 4} |-> CASE l = 2 -> {1} [] l = 3 -> {2} [] OTHER -> {}]
+```
+
+The expression is compiled as one operator and evaluated with the whole model,
+so it may name the constants bound around it — however they are ordered in the
+cfg, as TLC closes the whole model before it evaluates constants — a definition
+of the module it runs against, and a model value of any name it builds nothing
+on (`[k \in S |-> From]`, where `From` is one the cfg makes). The primitive
+values a binding took before (`1`, `"s"`, `TRUE`, a model value, and the sets
+and tuples of those) keep checking as they did.
+
 ## More
 
 - [`docs/DESIGN.md`](docs/DESIGN.md) — how it works and why: the BFS and fingerprints,
   exact `SYMMETRY`/`VIEW`, liveness on disk, the three evaluators, where the time
   went. Written as it was built, inside flint (as `tlc-rs`).
 - [`results/`](results/) — the measurements behind every number above.
+
+### This fork
+
+This repository continues [ddalton/tla-mc](https://github.com/ddalton/tla-mc)
+(the remote `upstream`) from its `main`: this branch adds `cfg` `CONSTANTS`
+bindings that take full TLA+ expressions, with the two LaunchDarkly aquaform
+specs the gap blocked vendored under
+[`tests/fixtures/aquaform/`](tests/fixtures/aquaform/). The TLC matches checked
+by upstream's gate — the Examples survey and the flint comparison — are this
+fork's baseline as they are upstream's.
 
 ## License
 
